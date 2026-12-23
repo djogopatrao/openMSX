@@ -11,6 +11,30 @@ geo3d itself, its RTL, its reference model and the demo ROM live in
 with a page of the demos in English, Portuguese and Spanish:
 [geo3d/demos](https://github.com/alexmoncks/V9968_Cartridge/tree/geo3d-phase2/geo3d/demos).
 
+## NemesisV's branch (`nemesisv`)
+
+The branch `nemesisv` of
+[muhanpong/openMSX-maxiwamoto](https://github.com/muhanpong/openMSX-maxiwamoto),
+the fork that emulates the V9968's 16 VRAM banks (4 MB, R#28-R#30), carries
+this geo3d device on top of it (alexmoncks' branches emulate 256 KB of VRAM
+only). From `geo3d-v2.0-rpi` (fb5e17d) it also has:
+
+- the filled-face spans as one-row HMMV in SCREEN 8 (fb5e17d; here the
+  `VDPCmdEngine` savestate is version 7, as version 6 was taken by this fork);
+- the LRMM out-of-window colour masked to the pixel width (67a9384);
+- `tools/geo3d-perf` as it is (it still expects the demo ROMs);
+
+and one addition of its own: `<aw>` in the device's configuration, 9 or 10
+(the default), the address bits of the model RAMs. `-ext geo3d88_512` is the
+cartridge profile with `aw = 9`: 512 entries in each RAM, XCTRL reads 90h.
+The registers keep their 10 bits and entry n + 512 is entry n (the RTL with
+AW = 9 has been built but not simulated: the width of its registers is not
+documented). Checked with MSXgl's `s_geo3d2` sample (fork
+djogopatrao/MSXgl, branch `custom`) with both profiles.
+
+Not taken: the approximate command timing (19a5110) and the Raspberry Pi
+build (tools/geo3d-rpi).
+
 ## This branch: geo3d v2.0
 
 `geo3d-v2.0` is the `geo3d` branch with the device brought to **geo3d v2.0**,

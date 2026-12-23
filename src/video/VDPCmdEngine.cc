@@ -2897,7 +2897,7 @@ loop:		if (calculator.limitReached()) [[unlikely]] { phase = 0; break; }
 			if ((signed)WSX <= x && x <= (signed)WEX && (signed)WSY <= y && y <= (signed)WEY) {
 			    tmpSrc = Mode::point(vram, (unsigned)x, (unsigned)y, vdp.isEVR(), srcExt, vdp.isPlanar());
 			} else {
-				tmpSrc = COL;
+				tmpSrc = COL & Mode::COLOR_MASK; // the colour is masked to the pixel width, as for LINE
 			}
 		} else {
 		       tmpSrc = 0xFF;
@@ -2999,7 +2999,7 @@ loop:		if (calculator.limitReached()) [[unlikely]] { phase = 0; break; }
 			if ((signed)WSX <= x && x <= (signed)WEX && (signed)WSY <= y && y <= (signed)WEY) {
 			    tmpSrc = Mode::point(vram, x, y, vdp.isEVR(), srcExt, vdp.isPlanar());
 			} else {
-				tmpSrc = COL;
+				tmpSrc = COL & Mode::COLOR_MASK; // the colour is masked to the pixel width, as for LINE
 			}
 		} else {
 		       tmpSrc = 0xFF;
@@ -3187,6 +3187,7 @@ void VDPCmdEngine::setCmdReg(uint8_t index, uint8_t value, EmuTime time)
 			SY &= vdp.isEVR() ? 0x07FF : 0x03FF;
 			NY &= vdp.isEVR() ? 0x07FF : 0x03FF;
 		}
+		startFillSpan();
 		if (useHS()) {
 			executeCommandHs(time);
 		} else {
@@ -4939,8 +4940,37 @@ void VDPCmdEngine::sync2Hs(EmuTime time)
 	}
 }
 
+void VDPCmdEngine::startFillSpan()
+{
+	// geo3d's untextured filled-face spans, as HRA!'s vdp_command.v (v0.93
+	// and later) runs them: a LINE + IMP written with the fill-span tag, in
+	// SCREEN 8 (not YJK), becomes a one-row HMMV at command start. geo3d's
+	// spans are horizontal (NY = 0, MAJ = 0) and NX + 1 pixels wide; in
+	// SCREEN 8 a byte is a pixel, so the HMMV writes exactly the pixels the
+	// LINE would (CLR is a whole byte in both). Anything else stays a LINE.
+	// (Ported from alexmoncks/openMSX geo3d-v2.0-rpi fb5e17d.)
+	fillSpan = false;
+	if (!fillSpanTag || CMD != 0x70 || scrMode != 3 || (ARG & FG4) ||
+	    (vdp.getDisplayMode().getByte() & DisplayMode::YJK) ||
+	    NY != 0 || (ARG & MAJ)) {
+		return;
+	}
+	fillSpan = true;
+	fillSpanDY = DY; fillSpanNX = NX; fillSpanNY = NY; fillSpanARG = ARG;
+	NX = NX + 1;
+	NY = 1;
+	ARG &= ~(DIY | MAJ);
+	CMD = 0xC0; // HMMV
+}
+
 void VDPCmdEngine::commandDone(EmuTime time)
 {
+	if (fillSpan) {
+		// the registers as the LINE leaves them: a horizontal LINE does
+		// not change DY, NX, NY or ARG (DX is never written back)
+		fillSpan = false;
+		DY = fillSpanDY; NX = fillSpanNX; NY = fillSpanNY; ARG = fillSpanARG;
+	}
 	// Note: TR is not reset yet; it is reset when S#2 is read next.
 	status &= ~CE;
 	executingProbe = false;
@@ -5150,6 +5180,7 @@ TraceValue VDPCmdEngine::CmdProbe::getTraceValue() const
 //            debug session.
 // version 5: V9968 extended command state and command cache
 // version 6: LFMC keeps its line in ADY/ANY instead of advancing DY/NY
+// version 7: added 'fillSpan' and the LINE registers it puts back (geo3d)
 template<typename Archive>
 void VDPCmdEngine::serialize(Archive& ar, unsigned version)
 {
@@ -5235,6 +5266,17 @@ void VDPCmdEngine::serialize(Archive& ar, unsigned version)
 		lastCOL = COL;
 		lastARG = ARG;
 		lastCMD = CMD;
+	}
+
+	if (ar.versionAtLeast(version, 7)) {
+		ar.serialize("fillSpan",    fillSpan,
+		             "fillSpanDY",  fillSpanDY,
+		             "fillSpanNX",  fillSpanNX,
+		             "fillSpanNY",  fillSpanNY,
+		             "fillSpanARG", fillSpanARG);
+	} else {
+		assert(Archive::IS_LOADER);
+		fillSpan = false;
 	}
 
 	if constexpr (Archive::IS_LOADER) {

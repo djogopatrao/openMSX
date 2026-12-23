@@ -104,7 +104,7 @@ void Geo3DCore::writeData(uint8_t b)
 			vbuf.push_back(b);
 			if (vbuf.size() == 6) {
 				for (int k = 0; k < 3; ++k) {
-					vmem[vaddr][k] = signed16(vbuf[2 * k] | (vbuf[2 * k + 1] << 8));
+					vmem[vaddr & amask][k] = signed16(vbuf[2 * k] | (vbuf[2 * k + 1] << 8));
 				}
 				vaddr = bump(vaddr);
 				vbuf.clear();
@@ -116,7 +116,7 @@ void Geo3DCore::writeData(uint8_t b)
 			ebuf.push_back(b);
 			if (ebuf.size() == (ext ? 3u : 2u)) {
 				unsigned hi = ext ? ebuf[2] : 0;
-				emem[eaddr] = {uint16_t(ebuf[0] | ((hi & 3) << 8)),
+				emem[eaddr & amask] = {uint16_t(ebuf[0] | ((hi & 3) << 8)),
 				               uint16_t(ebuf[1] | (((hi >> 2) & 3) << 8))};
 				eaddr = bump(eaddr);
 				ebuf.clear();
@@ -127,7 +127,7 @@ void Geo3DCore::writeData(uint8_t b)
 			// byte with the two high bits of each index follows I3 (12).
 			fbuf.push_back(b);
 			if (fbuf.size() == (ext ? 12u : 11u)) {
-				auto& f = fmem[faddr];
+				auto& f = fmem[faddr & amask];
 				unsigned hi = ext ? fbuf[4] : 0;
 				unsigned o = ext ? 5 : 4;         // where the normal starts
 				for (int k = 0; k < 4; ++k) {
@@ -144,7 +144,7 @@ void Geo3DCore::writeData(uint8_t b)
 		case 0x53:
 			tbuf.push_back(b);
 			if (tbuf.size() == 8) {
-				std::copy(tbuf.begin(), tbuf.end(), tmem[taddr].begin());
+				std::copy(tbuf.begin(), tbuf.end(), tmem[taddr & amask].begin());
 				taddr = bump(taddr);
 				tbuf.clear();
 			}
@@ -246,7 +246,7 @@ uint8_t Geo3DCore::readReg(uint8_t idx) const
 	case 0x6C: return uint8_t(faddr >> 8);
 	case 0x6D: return uint8_t(nface >> 8);
 	case 0x6E: return uint8_t(taddr >> 8);
-	case 0x6F: return uint8_t((AW << 4) | (ext ? 1 : 0));
+	case 0x6F: return uint8_t((aw << 4) | (ext ? 1 : 0));
 	default:   return 0xFF;
 	}
 }
@@ -368,7 +368,12 @@ void Geo3DCore::visitState(Geo3DCore& c, IO& io, U8 u8, I64 i64, int layout)
 	c.cmds.resize(size_t(n));
 	c.cmdPos = size_t(std::clamp<int64_t>(pos, 0, n));
 	for (auto& cmd : c.cmds) {
-		u8(io, cmd.size);
+		// bit 7 of the size byte (11 or 19) carries the fill-span tag, so
+		// the layout stays the same (older states load with the tag off)
+		uint8_t sz = uint8_t(cmd.size | (cmd.fillSpan ? 0x80 : 0));
+		u8(io, sz);
+		cmd.size = uint8_t(sz & 0x7F);
+		cmd.fillSpan = (sz & 0x80) != 0;
 		for (auto& x : cmd.bytes) u8(io, x);
 	}
 }
@@ -443,13 +448,13 @@ void Geo3DCore::startRun(uint8_t ctrl)
 	cntSkip = cntDraw = cntCull = 0;
 	// NVERT vertices from VFIRST on (around the end of the RAM)
 	for (unsigned k = 0; k < nvert; ++k) {
-		unsigned vi = (vfirst + k) & MASK;
+		unsigned vi = (vfirst + k) & amask;
 		pmem[vi] = project(cfg, vmem[vi]);
 	}
 	if (nvert != 0) {
 		// the engine streams the vertices through the same core, so the
 		// immediate registers end up holding the last one
-		unsigned last = (vfirst + nvert - 1) & MASK;
+		unsigned last = (vfirst + nvert - 1) & amask;
 		ivtx = vmem[last];
 		imm = pmem[last];
 	}
@@ -525,9 +530,9 @@ void Geo3DCore::renderEdges()
 {
 	int64_t w = cfg[16], h = cfg[17];
 	for (unsigned k = 0; k < nedge; ++k) {
-		unsigned e = (efirst + k) & MASK;     // NEDGE edges from EFIRST on
-		const Proj& pa = pmem[emem[e][0]];
-		const Proj& pb = pmem[emem[e][1]];
+		unsigned e = (efirst + k) & amask;     // NEDGE edges from EFIRST on
+		const Proj& pa = pmem[emem[e][0] & amask];
+		const Proj& pb = pmem[emem[e][1] & amask];
 		if ((pa.flags & 7) || (pb.flags & 7)) {
 			++cntSkip;
 			continue;
@@ -573,12 +578,12 @@ void Geo3DCore::renderFaces(bool texOn)
 	struct Vis { int64_t key; unsigned fidx; uint8_t col; int64_t lvl; };
 	std::vector<Vis> vis;
 	for (unsigned k = 0; k < nface; ++k) {
-		unsigned fidx = (ffirst + k) & MASK;  // NFACE faces from FFIRST on
+		unsigned fidx = (ffirst + k) & amask;  // NFACE faces from FFIRST on
 		const Face& f = fmem[fidx];
 		const Proj* pv[4];
 		bool near = false;
 		for (int k = 0; k < 4; ++k) {
-			pv[k] = &pmem[f.i[k]];
+			pv[k] = &pmem[f.i[k] & amask];
 			if (pv[k]->flags & 7) near = true;
 		}
 		if (near) { ++cntSkip; continue; }
@@ -607,8 +612,8 @@ void Geo3DCore::renderFaces(bool texOn)
 		const auto& uv = textured ? tmem[vf.fidx] : noUV;
 		int64_t xs[4], ys[4], us[4], vs[4];
 		for (int k = 0; k < 4; ++k) {
-			xs[k] = pmem[f.i[k]].sx;
-			ys[k] = pmem[f.i[k]].sy;
+			xs[k] = pmem[f.i[k] & amask].sx;
+			ys[k] = pmem[f.i[k] & amask].sy;
 			us[k] = uv[2 * k];
 			vs[k] = uv[2 * k + 1];
 		}
@@ -654,6 +659,7 @@ void Geo3DCore::renderFaces(bool texOn)
 				           uint8_t(dy & 0xFF), uint8_t(dy >> 8),
 				           uint8_t(nx & 0xFF), uint8_t((nx >> 8) & 7), 0, 0,
 				           vf.col, 0, uint8_t(0x70 | lop)};
+				c.fillSpan = true;
 				cmds.push_back(c);
 				continue;
 			}

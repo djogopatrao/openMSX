@@ -47,6 +47,9 @@ public:
 		//       [14..17] = R#47..R#50 (VX, VY), [18] = R#46 (CMD, last).
 		std::array<uint8_t, 19> bytes = {};
 		uint8_t size = 0;
+		// An untextured filled-face span (geo3d_engine.v's hfill): the
+		// VDP may draw it with its HMMV write path (see Geo3D::pump).
+		bool fillSpan = false;
 
 		[[nodiscard]] bool isLrmm() const { return size == 19; }
 		// VDP register number for byte k, in the order the RTL writes them.
@@ -57,6 +60,12 @@ public:
 	};
 
 	Geo3DCore() { reset(); }
+	/** The engine's AW parameter, 9 or 10 (the default): the entries of each
+	  * model RAM (512 or 1024), read back in XCTRL bits 7-4. */
+	void setAddrBits(unsigned bits) {
+		aw = (bits == 9) ? 9 : AW;
+		amask = (1u << aw) - 1;
+	}
 
 	void reset();
 
@@ -105,15 +114,20 @@ private:
 	Proj imm;                              // immediate results (0x30..0x36)
 
 	// address bits of the model RAMs (the RTL's AW parameter; XCTRL bits 7-4)
+	// AW is the largest build (10: 1024 entries); a build with fewer address
+	// bits (setAddrBits(9): 512 entries) keeps the 10-bit registers, but
+	// entry n and entry n + 512 are the same (geo3d_v2.md section 2)
 	static constexpr unsigned AW = 10;
 	static constexpr unsigned NMEM = 1u << AW;
 	static constexpr unsigned MASK = NMEM - 1;
+	unsigned aw = AW;                      // this build's address bits
+	unsigned amask = MASK;                 // and its RAM address mask
 	static constexpr uint8_t ID = 0x20;    // index 0x49: geo3d v2.0
 
 	// a write pointer after an entry: 10 bits in the extended mode; else
 	// only the low byte counts, as in v1.0.0 (it wraps at 256)
 	[[nodiscard]] uint16_t bump(uint16_t p) const {
-		return ext ? uint16_t((p + 1) & MASK)
+		return ext ? uint16_t((p + 1) & MASK)  // (the RAM index is masked by amask)
 		           : uint16_t((p & 0x300) | ((p + 1) & 0xFF));
 	}
 

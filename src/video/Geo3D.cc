@@ -20,6 +20,13 @@ Geo3D::Geo3D(const DeviceConfig& config)
 	, Schedulable(getMotherBoard().getScheduler())
 	, vdpName(config.getChildData("vdp", "VDP"))
 {
+	// <aw>: the address bits of the model RAMs, 10 (1024 entries, the
+	// default) or 9 (512 entries, the build that closes timing as is)
+	int aw = config.getChildDataAsInt("aw", 10);
+	if (aw != 9 && aw != 10) {
+		throw MSXException("Geo3D: <aw> must be 9 or 10, not ", aw, '.');
+	}
+	core.setAddrBits(unsigned(aw));
 }
 
 void Geo3D::init()
@@ -77,9 +84,13 @@ void Geo3D::pump(EmuTime time)
 			return;
 		}
 		const auto& c = core.nextCommand();
+		// the fill-span tag goes with the command's register writes, as
+		// geo3d_bus drives the VDP's register_fill_span with each write
+		engine.setFillSpanTag(c.fillSpan);
 		for (unsigned k = 0; k < c.size; ++k) {
 			vdp->changeRegister(uint8_t(c.regNum(k)), c.bytes[k], time);
 		}
+		engine.setFillSpanTag(false);
 	}
 }
 
