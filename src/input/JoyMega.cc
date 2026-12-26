@@ -52,6 +52,9 @@ JoyMega::JoyMega(CommandController& commandController_,
 	, joystickManager(joystickManager_)
 	, configSetting(commandController, tmpStrCat("joymega", id_, "_config"),
 		"joymega mapping configuration", getDefaultConfig(JoystickId(id_ - 1), joystickManager).getString())
+	, heldSetting(commandController, tmpStrCat("joymega", id_, "_held"),
+		"buttons held by a script, a mask of UP DOWN LEFT RIGHT A B C START X Y Z SELECT (bit 0 first)",
+		0, 0, 0xfff, Setting::Save::NO)
 	, description(strCat("JoyMega based Mega Drive controller ", id_, ". Mapping is fully configurable."))
 	, id(id_)
 {
@@ -127,6 +130,8 @@ uint8_t JoyMega::peek(EmuTime time) const
 	// See http://segaretro.org/Control_Pad_(Mega_Drive)
 	// and http://frs.badcoffee.info/hardware/joymega-en.html
 	// for a detailed description of the MegaDrive joystick.
+	// (the buttons held by a script read as pressed: 0 bits)
+	const unsigned status = this->status & ~unsigned(heldSetting.getInt());
 	switch (getCycle(time)) {
 	case 0: case 2: case 4:
 		// up/down/left/right/b/c

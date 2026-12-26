@@ -7,6 +7,7 @@
 #include "MSXEventListener.hh"
 #include "Observer.hh"
 #include "StateChangeListener.hh"
+#include "IntegerSetting.hh"
 #include "StringSetting.hh"
 
 #include <array>
@@ -76,6 +77,9 @@ private:
 	StateChangeDistributor& stateChangeDistributor;
 	JoystickManager& joystickManager;
 	StringSetting configSetting;
+	// buttons held by a script (tests): a mask in the order of 'status'
+	// (keyNames), pressed on top of the host's bindings; 0 = none
+	IntegerSetting heldSetting;
 
 	// 0...3 :  up, down, left, right
 	// 4...7 :  a, b, c, start
